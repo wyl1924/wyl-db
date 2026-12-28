@@ -1,0 +1,79 @@
+# WYL DB 本地测试数据库编排
+#
+# 注意：本机可能已有 mysql 占用 3306，因此此处 MySQL 映射到 13306。
+# 达梦 DM8 与人大金仓 KingbaseES 的官方镜像涉及商业/试用授权，未在公共 Docker Hub 开放匿名拉取，
+# 因此放在 optional profile 下：请先导入官方镜像 tar 包并按需启用。
+
+services:
+  mysql:
+    image: mysql:8.0
+    container_name: wyl-db-mysql
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:13306:3306"
+    environment:
+      MYSQL_ROOT_PASSWORD: wyl_dev_password
+      MYSQL_DATABASE: wyl_test
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+      - --lower_case_table_names=1
+    volumes:
+      - ./data/mysql:/var/lib/mysql
+      - ./init/mysql.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-pwyl_dev_password"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  # 可选：达梦 DM8（需先自行 docker load 官方镜像，例如 dm8_single:dm8_20240715）
+  # 启用方式：DM_IMAGE=<你的镜像名> docker compose -f docker/docker-compose.yml --profile dm up -d dm8
+  dm8:
+    image: ${DM_IMAGE:-dm8_single:latest}
+    container_name: wyl-db-dm8
+    profiles: ["dm"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:15236:5236"
+    environment:
+      PAGE_SIZE: "16"
+      LD_LIBRARY_PATH: /opt/dmdbms/bin
+      INSTANCE_NAME: DMSERVER
+      CASE_SENSITIVE: "0"
+      UNICODE_FLAG: "1"
+      LENGTH_IN_CHAR: "1"
+      SYSDBA_PWD: Wyl_dm_2026
+    volumes:
+      - ./data/dm8:/opt/dmdbms/data
+
+  # 可选：人大金仓 KingbaseES V8R6（需先自行 docker load 官方镜像）
+  # 启用方式：KINGBASE_IMAGE=<你的镜像名> docker compose -f docker/docker-compose.yml --profile kingbase up -d kingbase
+  kingbase:
+    image: ${KINGBASE_IMAGE:-kingbase_v8r6:latest}
+    container_name: wyl-db-kingbase
+    profiles: ["kingbase"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:54321:54321"
+    environment:
+      ENABLE_CI: "no"
+      NEED_START: "yes"
+      DB_USER: system
+      DB_PASSWORD: Wyl_kb_2026
+      DB_MODE: pg
+    volumes:
+      - ./data/kingbase:/home/kingbase/userdata/data
+
+  # 可选：虚谷数据库 XuguDB（需先自行 docker load 官方镜像）
+  # 启用方式：XUGU_IMAGE=<你的镜像名> docker compose -f docker/docker-compose.yml --profile xugu up -d xugu
+  xugu:
+    image: ${XUGU_IMAGE:-xugudb:latest}
+    container_name: wyl-db-xugu
+    profiles: ["xugu"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5138:5138"
+    volumes:
+      - ./data/xugu:/data/xugu

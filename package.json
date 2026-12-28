@@ -1,0 +1,76 @@
+{
+  "name": "wyl-db",
+  "version": "0.1.0",
+  "description": "WYL DB 中文数据库客户端（MySQL / 达梦 DM8 / 人大金仓 KingbaseES）",
+  "private": true,
+  "type": "module",
+  "main": "desktop/main.mjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:jdbc": "javac -encoding UTF-8 -source 8 -target 8 desktop/jdbc/JdbcBridge.java",
+    "typecheck": "tsc --noEmit",
+    "desktop": "electron .",
+    "desktop:dev": "WYL_DEV_URL=http://127.0.0.1:5173 electron .",
+    "test": "node --test tests/*.test.mjs",
+    "test:db": "node --test tests/db/*.test.mjs",
+    "probe": "node scripts/probe-drivers.mjs",
+    "probe:electron": "ELECTRON_RUN_AS_NODE=1 electron scripts/probe-drivers.mjs",
+    "db:up": "docker compose -f docker/docker-compose.yml up -d",
+    "db:down": "docker compose -f docker/docker-compose.yml down",
+    "pack:mac": "npm run build:jdbc && vite build && electron-builder --mac --dir",
+    "dist:mac": "npm run build:jdbc && vite build && electron-builder --mac",
+    "dist:win": "npm run build:jdbc && vite build && electron-builder --win"
+  },
+  "dependencies": {
+    "dmdb": "^1.0.52452",
+    "lucide-react": "^1.94.0",
+    "mysql2": "^3.11.0",
+    "pg": "^8.13.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "ssh2": "^1.16.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  },
+  "build": {
+    "appId": "cn.wyl.db",
+    "productName": "WYL DB",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "desktop/**/*",
+      "!desktop/jdbc/*.java",
+      "package.json"
+    ],
+    "extraResources": [
+      { "from": "drivers", "to": "drivers" },
+      { "from": "desktop/jdbc", "to": "jdbc", "filter": ["*.class"] }
+    ],
+    "npmRebuild": false,
+    "mac": {
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icon.png",
+      "target": ["dmg", "zip"]
+    },
+    "win": {
+      "icon": "build/icon.png",
+      "target": [{ "target": "nsis", "arch": ["x64"] }]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

@@ -1,0 +1,23 @@
+node_modules/
+dist/
+release/
+*.zip
+*.tar
+.DS_Store
+*.log
+tests/screenshots/
+
+# Local credentials and signing material
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+.npmrc
+.idea/
+
+# Docker volumes and vendor images (DM / Kingbase tarballs are large and licensed)
+docker/data/
+docker/images/
