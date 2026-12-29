@@ -3,7 +3,7 @@ import test from 'node:test'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
-import { diffRowSets } from '../desktop/db/dataCompare.mjs'
+import { compareDatabaseData, diffRowSets } from '../desktop/db/dataCompare.mjs'
 import { parseTypeString, formatType } from '../desktop/db/dialects/common.mjs'
 import { createNamespaceSql, dropObjectSql, formatLiteral, generateAlterTableSql, generateCreateTableSql, pageSql } from '../desktop/db/dialects/ddl.mjs'
 import { classifySqlSafety, splitStatements, statementAtLine } from '../desktop/db/dialects/split.mjs'
@@ -12,6 +12,14 @@ import { buildSyncScript, diffTables, topologicalTables } from '../desktop/db/di
 import { connectXugu, normaliseXuguResult } from '../desktop/db/drivers/xugu.mjs'
 import { exportSanitizedConnections } from '../desktop/db/store.mjs'
 import { csvCell, exportRowsToFile, formatRowsAsExcelXml, formatRowsAsInsert, parseCsvLine } from '../desktop/db/transfer.mjs'
+import {
+  buildAlterUserSql,
+  buildCreateUserSql,
+  buildDropUserSql,
+  buildGrantRevokeSql,
+  parseMysqlGrantLine,
+  redactPasswordSql,
+} from '../desktop/db/users.mjs'
 
 test('parseTypeString handles unsigned, decimal, enum, char-length semantics', () => {
   const u = parseTypeString('int(11) unsigned')
@@ -240,6 +248,113 @@ test('data compare row diff generates exact INSERT/UPDATE/DELETE statements', ()
   assert.ok(res.diffs.some(d => d.status === 'delete' && d.sql.includes('WHERE `id` = 9')))
 })
 
+test('compareDatabaseData compares matching tables, handles case differences, and skips invalid tables', async () => {
+  const srcMeta = {
+    t_user: {
+      columns: [{ name: 'id' }, { name: 'name' }, { name: 'extra_src' }],
+      primaryKey: { columns: ['id'] },
+    },
+    t_same: {
+      columns: [{ name: 'id' }, { name: 'val' }],
+      primaryKey: { columns: ['id'] },
+    },
+    t_nopk: {
+      columns: [{ name: 'k' }],
+      primaryKey: null,
+    },
+    t_missing_dst: {
+      columns: [{ name: 'id' }],
+      primaryKey: { columns: ['id'] },
+    },
+  }
+  const dstMeta = {
+    T_USER: {
+      columns: [{ name: 'ID' }, { name: 'NAME' }],
+      primaryKey: { columns: ['ID'] },
+    },
+    T_SAME: {
+      columns: [{ name: 'ID' }, { name: 'VAL' }],
+      primaryKey: { columns: ['ID'] },
+    },
+    T_NOPK: {
+      columns: [{ name: 'K' }],
+      primaryKey: null,
+    },
+  }
+  const srcRows = {
+    t_user: [[1, 'Alice'], [2, 'Bob-new'], [3, 'Carol']],
+    t_same: [[1, 'ok']],
+  }
+  const dstRows = {
+    T_USER: [[1, 'Alice'], [2, 'Bob-old']],
+    T_SAME: [[1, 'ok']],
+  }
+  const srcDialect = {
+    kind: 'mysql',
+    listObjects: async () => Object.keys(srcMeta).map(name => ({ name, type: 'table' })),
+    readTable: async (_c, { name }) => srcMeta[name],
+  }
+  const dstDialect = {
+    kind: 'dm',
+    listObjects: async () => [...Object.keys(dstMeta), 'T_ONLY_DST'].map(name => ({ name, type: 'table' })),
+    readTable: async (_c, { name }) => dstMeta[name],
+  }
+  const srcConn = {
+    query: async sql => {
+      const m = /FROM `[^`]+`\.`([^`]+)`/.exec(sql)
+      return { columns: [], rows: srcRows[m[1]] || [] }
+    },
+  }
+  const dstConn = {
+    query: async sql => {
+      const m = /FROM "[^"]+"\."([^"]+)"/.exec(sql)
+      return { columns: [], rows: dstRows[m[1]] || [] }
+    },
+  }
+
+  const res = await compareDatabaseData({
+    srcConn,
+    srcDialect,
+    srcCatalog: 'src_db',
+    dstConn,
+    dstDialect,
+    dstSchema: 'DST_SCHEMA',
+    ignoreCase: true,
+    maxRows: 100,
+  })
+  assert.equal(res.summary.totalTables, 5)
+  assert.equal(res.summary.comparedTables, 2)
+  assert.equal(res.summary.diffTables, 1)
+  assert.equal(res.summary.equalTables, 1)
+  assert.equal(res.summary.skippedTables, 3)
+  assert.equal(res.summary.insert, 1)
+  assert.equal(res.summary.update, 1)
+  assert.equal(res.summary.delete, 0)
+  const userDiff = res.tables.find(t => t.srcTable === 't_user')
+  assert.equal(userDiff?.dstTable, 'T_USER')
+  assert.deepEqual(userDiff?.columns, ['ID', 'NAME'])
+  assert.ok(userDiff?.diffs.some(d => d.status === 'insert' && d.sql.includes('"DST_SCHEMA"."T_USER"')))
+  assert.ok(userDiff?.diffs.some(d => d.status === 'update' && d.sql.includes('SET "NAME" = \'Bob-new\' WHERE "ID" = 2')))
+  assert.equal(res.tables.find(t => t.srcTable === 't_nopk')?.skipReason, '源表无主键')
+  assert.equal(res.tables.find(t => t.srcTable === 't_missing_dst')?.skipReason, '目标库缺少同名表')
+  assert.equal(res.tables.find(t => t.srcTable === 'T_ONLY_DST')?.skipReason, '仅目标库存在')
+
+  // Single-table override comparison
+  const single = await compareDatabaseData({
+    srcConn,
+    srcDialect,
+    srcCatalog: 'src_db',
+    dstConn,
+    dstDialect,
+    dstSchema: 'DST_SCHEMA',
+    tableNames: ['t_user'],
+    dstTableOverride: 'T_USER',
+    ignoreCase: true,
+  })
+  assert.equal(single.tables.length, 1)
+  assert.equal(single.tables[0].status, 'diff')
+})
+
 test('CSV, SQL, Excel export and sanitized connection export', async () => {
   assert.equal(csvCell('a,b"c'), '"a,b""c"')
   assert.deepEqual(parseCsvLine('1,"a,b""c",'), ['1', 'a,b"c', ''])
@@ -352,5 +467,88 @@ test('XuguDB dialect: type mapping, DDL, ALTER, pagination, PL/SQL split, diff, 
   await assert.rejects(
     () => connectXugu({ kind: 'xugu', host: '10.0.0.1', port: 5138, username: 'SYSDBA', password: '', database: 'SYSTEM', driverPath: '/nonexistent/xugu' }),
     /XuguDB-NodeJS.*jdbc:xugu:\/\/10\.0\.0\.1:5138\/SYSTEM/,
+  )
+})
+
+test('user management SQL builders, grant parser, and password redaction across all 4 dialects', () => {
+  // MySQL create / alter / drop / grant / revoke
+  const myCreate = buildCreateUserSql('mysql', {
+    name: 'app_user',
+    host: '10.0.%',
+    password: "P@'ss\\1",
+    authPlugin: 'caching_sha2_password',
+    locked: true,
+    roles: ['reader@%'],
+  })
+  assert.match(myCreate[0], /^CREATE USER 'app_user'@'10\.0\.%' IDENTIFIED WITH caching_sha2_password BY 'P@''ss\\\\1' ACCOUNT LOCK$/)
+  assert.equal(myCreate[1], "GRANT 'reader'@'%' TO 'app_user'@'10.0.%'")
+  assert.equal(redactPasswordSql(myCreate[0]), "CREATE USER 'app_user'@'10.0.%' IDENTIFIED WITH caching_sha2_password BY '******' ACCOUNT LOCK")
+
+  const myAlter = buildAlterUserSql('mysql', { name: 'app_user', host: '%', newPassword: 'new', locked: false, expirePassword: true })
+  assert.equal(myAlter.length, 3)
+  assert.equal(redactPasswordSql(myAlter[0]), "ALTER USER 'app_user'@'%' IDENTIFIED BY '******'")
+  assert.equal(myAlter[1], "ALTER USER 'app_user'@'%' ACCOUNT UNLOCK")
+  assert.equal(myAlter[2], "ALTER USER 'app_user'@'%' PASSWORD EXPIRE")
+  assert.deepEqual(buildDropUserSql('mysql', { name: 'app_user', host: 'localhost' }), ["DROP USER 'app_user'@'localhost'"])
+
+  assert.deepEqual(
+    buildGrantRevokeSql('mysql', { action: 'grant', userName: 'app_user', userHost: '%', scope: 'database', target: 'wyl_test', privileges: ['SELECT', 'INSERT'], withGrantOption: true }),
+    ["GRANT SELECT, INSERT ON `wyl_test`.* TO 'app_user'@'%' WITH GRANT OPTION"],
+  )
+  assert.deepEqual(
+    buildGrantRevokeSql('mysql', { action: 'revoke', userName: 'app_user', userHost: '%', scope: 'table', targetSchema: 'wyl_test', targetObject: 't_order', privileges: ['DELETE'] }),
+    ["REVOKE DELETE ON `wyl_test`.`t_order` FROM 'app_user'@'%'"],
+  )
+
+  // MySQL SHOW GRANTS parser
+  const gGlobal = parseMysqlGrantLine("GRANT USAGE ON *.* TO `app_user`@`%`")
+  assert.equal(gGlobal.scope, 'global')
+  assert.deepEqual(gGlobal.privileges, ['USAGE'])
+  const gDb = parseMysqlGrantLine("GRANT SELECT, INSERT, UPDATE ON `wyl_test`.* TO `app_user`@`%` WITH GRANT OPTION")
+  assert.equal(gDb.scope, 'database')
+  assert.equal(gDb.target, 'wyl_test')
+  assert.equal(gDb.withGrantOption, true)
+  assert.deepEqual(gDb.privileges, ['SELECT', 'INSERT', 'UPDATE'])
+  const gTbl = parseMysqlGrantLine("GRANT SELECT (`id`, `name`), UPDATE ON `wyl_test`.`t_customer` TO `app_user`@`%`")
+  assert.equal(gTbl.scope, 'table')
+  assert.equal(gTbl.target, 'wyl_test.t_customer')
+  assert.deepEqual(gTbl.privileges, ['SELECT (`id`, `name`)', 'UPDATE'])
+  const gRole = parseMysqlGrantLine("GRANT `app_role`@`%` TO `app_user`@`%`")
+  assert.equal(gRole.scope, 'role')
+  assert.deepEqual(gRole.privileges, ['app_role@%'])
+
+  // DM8
+  const dmCreate = buildCreateUserSql('dm', { name: 'BIZ', password: 'Dm"Pass', defaultTablespace: 'MAIN', roles: ['RESOURCE'] })
+  assert.equal(dmCreate[0], 'CREATE USER "BIZ" IDENTIFIED BY "Dm""Pass" DEFAULT TABLESPACE "MAIN"')
+  assert.equal(redactPasswordSql(dmCreate[0]), 'CREATE USER "BIZ" IDENTIFIED BY "******" DEFAULT TABLESPACE "MAIN"')
+  assert.equal(dmCreate[1], 'GRANT "RESOURCE" TO "BIZ"')
+  assert.deepEqual(buildDropUserSql('dm', { name: 'BIZ', cascade: true }), ['DROP USER "BIZ" CASCADE'])
+  assert.deepEqual(
+    buildGrantRevokeSql('dm', { action: 'grant', userName: 'BIZ', scope: 'role', privileges: ['DBA'], withGrantOption: true }),
+    ['GRANT "DBA" TO "BIZ" WITH ADMIN OPTION'],
+  )
+
+  // KingbaseES
+  const kbCreate = buildCreateUserSql('kingbase', { name: 'kb_app', password: "s'1", canLogin: true, isSuper: false, connLimit: 10, validUntil: '2030-12-31' })
+  assert.equal(kbCreate[0], "CREATE ROLE \"kb_app\" WITH LOGIN PASSWORD 's''1' CONNECTION LIMIT 10 VALID UNTIL '2030-12-31'")
+  assert.equal(redactPasswordSql(kbCreate[0]), "CREATE ROLE \"kb_app\" WITH LOGIN PASSWORD '******' CONNECTION LIMIT 10 VALID UNTIL '2030-12-31'")
+  const kbAlter = buildAlterUserSql('kingbase', { name: 'kb_app', locked: true, connLimit: null, validUntil: null })
+  assert.deepEqual(kbAlter, ["ALTER ROLE \"kb_app\" WITH NOLOGIN CONNECTION LIMIT -1 VALID UNTIL 'infinity'"])
+  assert.deepEqual(
+    buildGrantRevokeSql('kingbase', { action: 'grant', userName: 'kb_app', scope: 'schema', target: 'public', privileges: ['USAGE', 'CREATE'] }),
+    ['GRANT USAGE, CREATE ON SCHEMA "public" TO "kb_app"'],
+  )
+  assert.deepEqual(buildDropUserSql('kingbase', { name: 'kb_app' }), ['DROP ROLE "kb_app"'])
+
+  // XuguDB
+  const xgCreate = buildCreateUserSql('xugu', { name: 'XG_APP', password: "xg'pwd", locked: false })
+  assert.equal(xgCreate[0], "CREATE USER \"XG_APP\" IDENTIFIED BY 'xg''pwd'")
+  assert.equal(redactPasswordSql(xgCreate[0]), "CREATE USER \"XG_APP\" IDENTIFIED BY '******'")
+  assert.deepEqual(buildDropUserSql('xugu', { name: 'XG_APP', cascade: true }), ['DROP USER "XG_APP" CASCADE'])
+
+  // Safety: invalid privilege token is rejected
+  assert.throws(
+    () => buildGrantRevokeSql('mysql', { action: 'grant', userName: 'u', scope: 'global', privileges: ['SELECT; DROP TABLE x'] }),
+    /无效的权限标识/,
   )
 })

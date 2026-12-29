@@ -4,7 +4,7 @@ import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { backupToSqlFile, restoreFromSqlFile } from './db/backup.mjs'
-import { compareTableData } from './db/dataCompare.mjs'
+import { compareDatabaseData, compareTableData } from './db/dataCompare.mjs'
 import { createNamespaceSql, dropObjectSql, generateAlterTableSql, generateCreateTableSql, pageSql } from './db/dialects/ddl.mjs'
 import { qualifyTable, quoteIdent } from './db/dialects/index.mjs'
 import { classifySqlSafety, splitStatements, statementAtLine } from './db/dialects/split.mjs'
@@ -16,6 +16,15 @@ import { buildMigrationPlan, runMigration } from './db/migrate.mjs'
 import { createSessionManager } from './db/sessionManager.mjs'
 import { createAppStore, exportSanitizedConnections } from './db/store.mjs'
 import { exportRowsToFile, exportTableToCsvStream, importCsvToTable, previewCsvFile } from './db/transfer.mjs'
+import {
+  buildAlterUserSql,
+  buildCreateUserSql,
+  buildDropUserSql,
+  buildGrantRevokeSql,
+  getUserDetail,
+  listUsers,
+  redactPasswordSql,
+} from './db/users.mjs'
 import { errorMessage } from './db/values.mjs'
 import { createSecretVault } from './vault.mjs'
 
@@ -585,6 +594,75 @@ const handlers = {
       columns,
       maxRows,
     })
+  },
+  async 'dataCompare:runDb'({ srcSessionId, srcCatalog, srcSchema, dstSessionId, dstCatalog, dstSchema, tableNames, dstTableOverride, ignoreCase, maxRows }) {
+    const src = mgr.requireSession(srcSessionId)
+    const dst = mgr.requireSession(dstSessionId)
+    return compareDatabaseData({
+      srcConn: src.conn,
+      srcDialect: src.dialect,
+      srcCatalog,
+      srcSchema,
+      dstConn: dst.conn,
+      dstDialect: dst.dialect,
+      dstCatalog,
+      dstSchema,
+      tableNames,
+      dstTableOverride,
+      ignoreCase,
+      maxRows,
+      onProgress: evt => emit({ type: 'data-compare-progress', ...evt }),
+    })
+  },
+
+  // ---------- Users & Privileges Management ----------
+  async 'user:list'({ sessionId }) {
+    const s = mgr.requireSession(sessionId)
+    return listUsers(s.conn, s.profile.kind)
+  },
+  async 'user:detail'({ sessionId, name, host }) {
+    const s = mgr.requireSession(sessionId)
+    return getUserDetail(s.conn, s.profile.kind, { name, host })
+  },
+  async 'user:previewCreate'({ kind, input }) {
+    return { statements: buildCreateUserSql(kind, input).map(redactPasswordSql) }
+  },
+  async 'user:create'({ sessionId, input }) {
+    const s = mgr.requireSession(sessionId)
+    if (s.profile.readOnly) throw new Error('当前连接为只读模式，禁止创建用户')
+    const stmts = buildCreateUserSql(s.profile.kind, input)
+    for (const sql of stmts) await s.conn.query(sql)
+    return { ok: true, statements: stmts.map(redactPasswordSql) }
+  },
+  async 'user:previewAlter'({ kind, input }) {
+    return { statements: buildAlterUserSql(kind, input).map(redactPasswordSql) }
+  },
+  async 'user:alter'({ sessionId, input }) {
+    const s = mgr.requireSession(sessionId)
+    if (s.profile.readOnly) throw new Error('当前连接为只读模式，禁止修改用户')
+    const stmts = buildAlterUserSql(s.profile.kind, input)
+    for (const sql of stmts) await s.conn.query(sql)
+    return { ok: true, statements: stmts.map(redactPasswordSql) }
+  },
+  async 'user:previewDrop'({ kind, name, host, cascade }) {
+    return { statements: buildDropUserSql(kind, { name, host, cascade }) }
+  },
+  async 'user:drop'({ sessionId, name, host, cascade }) {
+    const s = mgr.requireSession(sessionId)
+    if (s.profile.readOnly) throw new Error('当前连接为只读模式，禁止删除用户')
+    const stmts = buildDropUserSql(s.profile.kind, { name, host, cascade })
+    for (const sql of stmts) await s.conn.query(sql)
+    return { ok: true, statements: stmts }
+  },
+  async 'user:previewGrantRevoke'({ kind, input }) {
+    return { statements: buildGrantRevokeSql(kind, input) }
+  },
+  async 'user:grantRevoke'({ sessionId, input }) {
+    const s = mgr.requireSession(sessionId)
+    if (s.profile.readOnly) throw new Error('当前连接为只读模式，禁止变更权限')
+    const stmts = buildGrantRevokeSql(s.profile.kind, input)
+    for (const sql of stmts) await s.conn.query(sql)
+    return { ok: true, statements: stmts }
   },
 
   // ---------- Import / Export & Backup / Restore (D12, D18) ----------

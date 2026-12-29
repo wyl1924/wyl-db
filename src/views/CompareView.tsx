@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react'
-import { ArrowRight, GitCompare, Loader2, Play, Sparkles } from 'lucide-react'
+import { ArrowRight, ChevronDown, ChevronRight, GitCompare, Loader2, Play, Sparkles } from 'lucide-react'
 import { computeLineDiff } from '../core/sqlTools.ts'
 import { bridge, type LiveSessionInfo, type StoredConnection } from '../platform/bridge.ts'
 import { Notice, Tag } from '../components/UiPrimitives.tsx'
@@ -23,6 +23,7 @@ export function CompareView({ connections, sessions, onNotify }: CompareViewProp
   const [result, setResult] = useState<any | null>(null)
   const [selectedKey, setSelectedKey] = useState<string>('')
   const [checkedKeys, setCheckedKeys] = useState<Set<string>>(new Set())
+  const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set())
   const [syncOut, setSyncOut] = useState<{ statements: string[]; script: string; warnings: string[] } | null>(null)
   const [execLogs, setExecLogs] = useState<any[] | null>(null)
   const [err, setErr] = useState('')
@@ -92,6 +93,46 @@ export function CompareView({ connections, sessions, onNotify }: CompareViewProp
     return result.items.filter((i: any) => showEqual || i.status !== 'equal')
   }, [result, showEqual])
 
+  const groupedItems = useMemo(() => {
+    const groups: Array<{
+      status: 'added' | 'modified' | 'removed' | 'equal'
+      label: string
+      tone: 'green' | 'amber' | 'red' | 'gray'
+      tag: string
+      items: any[]
+    }> = [
+      { status: 'added', label: '新增', tone: 'green', tag: '增', items: [] },
+      { status: 'modified', label: '修改', tone: 'amber', tag: '改', items: [] },
+      { status: 'removed', label: '删除', tone: 'red', tag: '删', items: [] },
+      { status: 'equal', label: '一致', tone: 'gray', tag: '同', items: [] },
+    ]
+    const byStatus = new Map(groups.map(g => [g.status, g]))
+    for (const it of visibleItems) {
+      byStatus.get(it.status)?.items.push(it)
+    }
+    return groups.filter(g => g.items.length > 0)
+  }, [visibleItems])
+
+  function toggleGroupChecked(items: any[], checked: boolean) {
+    setCheckedKeys(prev => {
+      const next = new Set(prev)
+      for (const it of items) {
+        if (checked) next.add(it.key)
+        else next.delete(it.key)
+      }
+      return next
+    })
+  }
+
+  function toggleGroupCollapsed(status: string) {
+    setCollapsedGroups(prev => {
+      const next = new Set(prev)
+      if (next.has(status)) next.delete(status)
+      else next.add(status)
+      return next
+    })
+  }
+
   const activeItem = result?.items.find((i: any) => i.key === selectedKey) || null
   const diffLines = useMemo(
     () => (activeItem ? computeLineDiff(activeItem.dstDdl || '', activeItem.srcDdl || '') : []),
@@ -156,41 +197,90 @@ export function CompareView({ connections, sessions, onNotify }: CompareViewProp
           </div>
 
           <div className="row" style={{ gap: 12, alignItems: 'stretch', minHeight: 360 }}>
-            <div className="card" style={{ width: 320, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 480, overflow: 'auto' }}>
-              <div className="between">
+            <div className="card" style={{ width: 320, flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 480, overflow: 'hidden' }}>
+              <div className="between" style={{ flexShrink: 0 }}>
                 <strong style={{ fontSize: 12.5 }}>差异对象 ({visibleItems.length})</strong>
                 <button type="button" className="btn btn-sm btn-primary" disabled={!checkedKeys.size} onClick={generateSync}>
                   <Sparkles size={12} /> 生成同步脚本 ({checkedKeys.size})
                 </button>
               </div>
-              {visibleItems.map((it: any) => (
-                <div
-                  key={it.key}
-                  className={`obj-tree-node ${selectedKey === it.key ? 'selected' : ''}`}
-                  onClick={() => setSelectedKey(it.key)}
-                >
-                  {it.status !== 'equal' && (
-                    <input
-                      type="checkbox"
-                      checked={checkedKeys.has(it.key)}
-                      onClick={e => e.stopPropagation()}
-                      onChange={e => {
-                        setCheckedKeys(prev => {
-                          const next = new Set(prev)
-                          if (e.target.checked) next.add(it.key)
-                          else next.delete(it.key)
-                          return next
-                        })
-                      }}
-                    />
-                  )}
-                  <Tag tone={it.status === 'added' ? 'green' : it.status === 'removed' ? 'red' : it.status === 'modified' ? 'amber' : 'gray'}>
-                    {it.status === 'added' ? '增' : it.status === 'removed' ? '删' : it.status === 'modified' ? '改' : '同'}
-                  </Tag>
-                  <span className="obj-name mono">{it.name}</span>
-                  <span className="obj-count">{it.type}</span>
-                </div>
-              ))}
+              <div style={{ flex: '1 1 auto', minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                {groupedItems.map(group => {
+                  const collapsed = collapsedGroups.has(group.status)
+                  const checkedCount = group.items.reduce((n, it) => n + (checkedKeys.has(it.key) ? 1 : 0), 0)
+                  const allChecked = checkedCount === group.items.length
+                  const someChecked = checkedCount > 0 && !allChecked
+                  return (
+                    <div key={group.status} style={{ display: 'flex', flexDirection: 'column', gap: 2, flexShrink: 0 }}>
+                      <div
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '5px 8px',
+                          background: 'var(--panel)',
+                          borderBottom: '1px solid var(--thin)',
+                          position: 'sticky',
+                          top: 0,
+                          zIndex: 1,
+                          flexShrink: 0,
+                          cursor: 'pointer',
+                          fontSize: 12,
+                          fontWeight: 600,
+                          userSelect: 'none',
+                        }}
+                        onClick={() => toggleGroupCollapsed(group.status)}
+                      >
+                        {collapsed ? <ChevronRight size={13} className="dim" style={{ flexShrink: 0 }} /> : <ChevronDown size={13} className="dim" style={{ flexShrink: 0 }} />}
+                        {group.status !== 'equal' && (
+                          <input
+                            type="checkbox"
+                            style={{ margin: 0, flexShrink: 0 }}
+                            checked={allChecked}
+                            ref={el => {
+                              if (el) el.indeterminate = someChecked
+                            }}
+                            onClick={e => e.stopPropagation()}
+                            onChange={e => toggleGroupChecked(group.items, e.target.checked)}
+                            title={`全选/取消全部${group.label}对象`}
+                          />
+                        )}
+                        <span className={group.tone}>{group.label}</span>
+                        <span className="dim mono" style={{ fontSize: 11, marginLeft: 'auto' }}>
+                          {group.status !== 'equal' ? `${checkedCount}/${group.items.length}` : group.items.length}
+                        </span>
+                      </div>
+                      {!collapsed && group.items.map((it: any) => (
+                        <div
+                          key={it.key}
+                          className={`obj-tree-node ${selectedKey === it.key ? 'selected' : ''}`}
+                          onClick={() => setSelectedKey(it.key)}
+                        >
+                          {it.status !== 'equal' && (
+                            <input
+                              type="checkbox"
+                              style={{ margin: 0, flexShrink: 0 }}
+                              checked={checkedKeys.has(it.key)}
+                              onClick={e => e.stopPropagation()}
+                              onChange={e => {
+                                setCheckedKeys(prev => {
+                                  const next = new Set(prev)
+                                  if (e.target.checked) next.add(it.key)
+                                  else next.delete(it.key)
+                                  return next
+                                })
+                              }}
+                            />
+                          )}
+                          <Tag tone={group.tone}>{group.tag}</Tag>
+                          <span className="obj-name mono" title={it.name}>{it.name}</span>
+                          <span className="obj-count">{it.type}</span>
+                        </div>
+                      ))}
+                    </div>
+                  )
+                })}
+              </div>
             </div>
 
             <div className="card stack" style={{ flex: 1, gap: 10, maxHeight: 480, overflow: 'auto' }}>

@@ -207,7 +207,7 @@ export function DataView({ profile, session, schema, table, pageSize, onNotify }
           <button type="button" className="btn btn-sm" disabled={!canEdit} onClick={addNewRow}><Plus size={12} /> 新增</button>
           <button
             type="button"
-            className="btn btn-sm"
+            className="btn btn-sm btn-danger"
             disabled={!canEdit || !rows.length}
             onClick={() => {
               const idx = rows.length - 1

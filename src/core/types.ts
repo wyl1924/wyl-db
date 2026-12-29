@@ -205,3 +205,92 @@ export interface StatementResult extends QueryResult {
   sql: string
   error?: string
 }
+
+// ---------- User & Privilege Management ----------
+
+export type GrantScope = 'global' | 'database' | 'schema' | 'table' | 'role'
+
+export interface DbUserSummary {
+  /** Stable row key (MySQL: "user@host"; DM/Kingbase/Xugu: username). */
+  id: string
+  name: string
+  /** Host pattern (MySQL only, e.g. '%', 'localhost'). */
+  host?: string
+  locked?: boolean
+  isSuper?: boolean
+  canLogin?: boolean
+  passwordExpired?: boolean
+  authPlugin?: string
+  defaultTablespace?: string
+  tempTablespace?: string
+  connLimit?: number | null
+  validUntil?: string | null
+  roles?: string[]
+  /** True for built-in system accounts to warn before modifying or dropping. */
+  system?: boolean
+  extra?: Record<string, string | number | boolean | null>
+}
+
+export interface DbGrantEntry {
+  statement: string
+  scope: GrantScope
+  target: string
+  privileges: string[]
+  withGrantOption?: boolean
+}
+
+export interface DbUserDetail {
+  user: DbUserSummary
+  grants: DbGrantEntry[]
+  rawStatements: string[]
+  availableRoles: string[]
+  availablePrivileges: {
+    global?: string[]
+    database?: string[]
+    schema?: string[]
+    table?: string[]
+  }
+  availableTablespaces?: string[]
+}
+
+export interface CreateUserInput {
+  name: string
+  host?: string
+  password?: string
+  authPlugin?: string
+  defaultTablespace?: string
+  tempTablespace?: string
+  roles?: string[]
+  isSuper?: boolean
+  canLogin?: boolean
+  connLimit?: number | null
+  validUntil?: string
+  locked?: boolean
+}
+
+export interface AlterUserInput {
+  name: string
+  host?: string
+  newPassword?: string
+  locked?: boolean
+  expirePassword?: boolean
+  defaultTablespace?: string
+  isSuper?: boolean
+  canLogin?: boolean
+  connLimit?: number | null
+  validUntil?: string | null
+}
+
+export interface GrantRevokeInput {
+  action: 'grant' | 'revoke'
+  userName: string
+  userHost?: string
+  scope: GrantScope
+  /** Database name, schema name, or role name depending on scope. */
+  target?: string
+  /** For table scope: owning database/schema and table name. */
+  targetSchema?: string
+  targetObject?: string
+  privileges: string[]
+  withGrantOption?: boolean
+}

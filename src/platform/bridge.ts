@@ -1,7 +1,12 @@
 import type {
+  AlterUserInput,
   ConnectionGroup,
   ConnectionProfile,
+  CreateUserInput,
   DbKind,
+  DbUserDetail,
+  DbUserSummary,
+  GrantRevokeInput,
   ObjectSummary,
   ObjectType,
   QueryResult,
@@ -247,6 +252,18 @@ export const bridge = {
     columns: string[]
     maxRows?: number
   }) => api().invoke<any>('dataCompare:run', params),
+  compareDatabaseData: (params: {
+    srcSessionId: string
+    srcCatalog?: string
+    srcSchema?: string
+    dstSessionId: string
+    dstCatalog?: string
+    dstSchema?: string
+    tableNames?: string[]
+    dstTableOverride?: string
+    ignoreCase?: boolean
+    maxRows?: number
+  }) => api().invoke<any>('dataCompare:runDb', params),
 
   saveFileDialog: (params: { title: string; defaultPath?: string; filters?: Array<{ name: string; extensions: string[] }> }) =>
     api().invoke<string | null>('dialog:saveFile', params),
@@ -278,4 +295,24 @@ export const bridge = {
   backupExport: (params: any) => api().invoke<{ filePath: string; tableCount: number; rowCount: number }>('backup:export', params),
   backupRestore: (params: { sessionId: string; filePath: string; stopOnError?: boolean }) =>
     api().invoke<{ total: number; ok: number; failed: number; errors: any[]; aborted: boolean }>('backup:restore', params),
+
+  listUsers: (sessionId: string) => api().invoke<DbUserSummary[]>('user:list', { sessionId }),
+  getUserDetail: (sessionId: string, params: { name: string; host?: string }) =>
+    api().invoke<DbUserDetail>('user:detail', { sessionId, ...params }),
+  previewCreateUser: (kind: DbKind, input: CreateUserInput) =>
+    api().invoke<{ statements: string[] }>('user:previewCreate', { kind, input }),
+  createUser: (sessionId: string, input: CreateUserInput) =>
+    api().invoke<{ ok: boolean; statements: string[] }>('user:create', { sessionId, input }),
+  previewAlterUser: (kind: DbKind, input: AlterUserInput) =>
+    api().invoke<{ statements: string[] }>('user:previewAlter', { kind, input }),
+  alterUser: (sessionId: string, input: AlterUserInput) =>
+    api().invoke<{ ok: boolean; statements: string[] }>('user:alter', { sessionId, input }),
+  previewDropUser: (kind: DbKind, params: { name: string; host?: string; cascade?: boolean }) =>
+    api().invoke<{ statements: string[] }>('user:previewDrop', { kind, ...params }),
+  dropUser: (sessionId: string, params: { name: string; host?: string; cascade?: boolean }) =>
+    api().invoke<{ ok: boolean; statements: string[] }>('user:drop', { sessionId, ...params }),
+  previewGrantRevoke: (kind: DbKind, input: GrantRevokeInput) =>
+    api().invoke<{ statements: string[] }>('user:previewGrantRevoke', { kind, input }),
+  grantRevoke: (sessionId: string, input: GrantRevokeInput) =>
+    api().invoke<{ ok: boolean; statements: string[] }>('user:grantRevoke', { sessionId, input }),
 }

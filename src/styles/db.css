@@ -23,6 +23,7 @@
 .obj-tree-node {
   display: flex;
   align-items: center;
+  flex-shrink: 0;
   gap: 6px;
   width: 100%;
   border: 0;
@@ -39,7 +40,8 @@
 .obj-tree-node:hover { background: var(--hover); color: var(--text); }
 .obj-tree-node.selected { background: rgba(89, 223, 184, 0.12); color: var(--text); }
 .obj-tree-node .obj-name { flex: 1; overflow: hidden; text-overflow: ellipsis; }
-.obj-tree-node .obj-count { color: var(--muted); font-size: 11px; font-family: var(--mono); }
+.obj-tree-node .obj-count { color: var(--muted); font-size: 11px; font-family: var(--mono); flex-shrink: 0; }
+.obj-tree-node .tag { flex-shrink: 0; }
 .obj-tree-node .obj-act {
   opacity: 0;
   border: 0;

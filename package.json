@@ -1,6 +1,6 @@
 {
   "name": "wyl-db",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "WYL DB 中文数据库客户端（MySQL / 达梦 DM8 / 人大金仓 KingbaseES）",
   "private": true,
   "type": "module",
@@ -20,7 +20,9 @@
     "db:down": "docker compose -f docker/docker-compose.yml down",
     "pack:mac": "npm run build:jdbc && vite build && electron-builder --mac --dir",
     "dist:mac": "npm run build:jdbc && vite build && electron-builder --mac",
-    "dist:win": "npm run build:jdbc && vite build && electron-builder --win"
+    "dist:win": "npm run build:jdbc && vite build && electron-builder --win",
+    "dist:mac:arm64": "npm run build:jdbc && vite build && electron-builder --mac --arm64",
+    "dist:mac:x64": "npm run build:jdbc && vite build && electron-builder --mac --x64"
   },
   "dependencies": {
     "dmdb": "^1.0.52452",
@@ -55,22 +57,43 @@
       "package.json"
     ],
     "extraResources": [
-      { "from": "drivers", "to": "drivers" },
-      { "from": "desktop/jdbc", "to": "jdbc", "filter": ["*.class"] }
+      {
+        "from": "drivers",
+        "to": "drivers"
+      },
+      {
+        "from": "desktop/jdbc",
+        "to": "jdbc",
+        "filter": [
+          "*.class"
+        ]
+      }
     ],
     "npmRebuild": false,
     "mac": {
       "category": "public.app-category.developer-tools",
       "icon": "build/icon.png",
-      "target": ["dmg", "zip"]
+      "target": [
+        "dmg",
+        "zip"
+      ],
+      "artifactName": "WYL-DB-${version}-mac-${arch}.${ext}"
     },
     "win": {
       "icon": "build/icon.png",
-      "target": [{ "target": "nsis", "arch": ["x64"] }]
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "WYL-DB-${version}-windows-${arch}-setup.${ext}"
     }
   }
 }

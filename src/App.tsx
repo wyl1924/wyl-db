@@ -22,6 +22,7 @@ import {
   Star,
   Table2,
   Trash2,
+  Users,
   X,
 } from 'lucide-react'
 import { dbKindShort } from './core/sqlTools.ts'
@@ -45,14 +46,16 @@ import { CompareView } from './views/CompareView.tsx'
 import { MigrateView } from './views/MigrateView.tsx'
 import { ToolsView } from './views/ToolsView.tsx'
 import { HistoryView, SettingsView } from './views/HistorySettingsView.tsx'
+import { UsersView } from './views/UsersView.tsx'
 
-type NavKey = 'connections' | 'query' | 'compare' | 'migrate' | 'backup' | 'history' | 'settings'
+type NavKey = 'connections' | 'query' | 'users' | 'compare' | 'migrate' | 'backup' | 'history' | 'settings'
 
 type WorkTab =
   | { tabId: string; kind: 'query'; title: string; profileId: string; sql: string; inTx?: boolean }
   | { tabId: string; kind: 'data'; title: string; profileId: string; schema?: string; table: string }
   | { tabId: string; kind: 'design'; title: string; profileId: string; schema?: string; table?: string }
   | { tabId: string; kind: 'routine'; title: string; profileId: string; schema?: string; name: string; objectType: ObjectType }
+  | { tabId: string; kind: 'users'; title: string; profileId?: string; openSeq?: number }
   | { tabId: string; kind: 'compare'; title: string }
   | { tabId: string; kind: 'migrate'; title: string }
   | { tabId: string; kind: 'backup'; title: string; initialTab: 'data-compare' | 'backup' }
@@ -280,6 +283,27 @@ export function App() {
     setActiveTabId(id)
   }
 
+  function openUsersTab(profile?: StoredConnection) {
+    setActiveNav('users')
+    const existing = tabs.find(t => t.kind === 'users')
+    if (existing) {
+      if (profile) {
+        setTabs(p =>
+          p.map(x =>
+            x.tabId === existing.tabId && x.kind === 'users'
+              ? { ...x, profileId: profile.id, openSeq: (x.openSeq || 0) + 1 }
+              : x,
+          ),
+        )
+      }
+      setActiveTabId(existing.tabId)
+      return
+    }
+    const tab: WorkTab = { tabId: 'users', kind: 'users', title: '用户管理', profileId: profile?.id, openSeq: 1 }
+    setTabs(p => [...p, tab])
+    setActiveTabId('users')
+  }
+
   function openSingletonTab(kind: 'compare' | 'migrate' | 'backup' | 'history' | 'settings', initialTab?: 'data-compare' | 'backup') {
     setActiveNav(kind)
     const existing = tabs.find(t => t.kind === kind)
@@ -377,6 +401,7 @@ export function App() {
               {t.kind === 'data' && <Table2 size={13} />}
               {t.kind === 'design' && <Code2 size={13} />}
               {t.kind === 'routine' && <FileCode2 size={13} />}
+              {t.kind === 'users' && <Users size={13} />}
               {t.kind === 'compare' && <GitCompare size={13} />}
               {t.kind === 'migrate' && <ArrowLeftRight size={13} />}
               {t.kind === 'backup' && <DatabaseBackup size={13} />}
@@ -422,6 +447,7 @@ export function App() {
               if (p) openQueryTab(p)
               else setConnModal({ open: true })
             }],
+            ['users', '用户', Users, () => openUsersTab()],
             ['compare', '比较', GitCompare, () => openSingletonTab('compare')],
             ['migrate', '迁移', ArrowLeftRight, () => openSingletonTab('migrate')],
             ['backup', '备份', DatabaseBackup, () => openSingletonTab('backup', 'backup')],
@@ -487,6 +513,7 @@ export function App() {
                                   ? { label: '断开连接', onClick: () => disconnectProfile(c.id) }
                                   : { label: '连接', onClick: () => connectProfile(c) },
                                 { label: '新建查询', onClick: async () => { const s = sess || (await connectProfile(c)); if (s) openQueryTab(c) } },
+                                { label: '用户管理', onClick: async () => { const s = sess || (await connectProfile(c)); if (s) openUsersTab(c) } },
                                 sess && c.kind !== 'dm'
                                   ? { label: '新建数据库', onClick: () => { setNsName(''); setCreateNsModal({ profileId: c.id, level: 'catalog' }) } }
                                   : sess
@@ -517,6 +544,14 @@ export function App() {
 
                           {sess && isExpanded && (
                             <div style={{ paddingLeft: 14 }}>
+                              <div
+                                className="obj-tree-node"
+                                onClick={() => openUsersTab(c)}
+                                title="打开用户与权限管理"
+                              >
+                                <Users size={12} className="purple" />
+                                <span className="obj-name">用户管理</span>
+                              </div>
                               {(sess.levels.hasCatalog ? catalogCache[c.id] || [] : schemaCache[c.id] || []).map(ns => {
                                 const nsKey = `ns:${c.id}:${ns}`
                                 const nsOpen = !!expandedNodes[nsKey]
@@ -655,6 +690,9 @@ export function App() {
 
               <div className="side-shortcuts">
                 <div className="side-caption">快捷入口</div>
+                <button type="button" className="shortcut-row" onClick={() => openUsersTab()}>
+                  <Users size={14} className="purple" /> 用户管理
+                </button>
                 <button type="button" className="shortcut-row" onClick={() => openSingletonTab('compare')}>
                   <GitCompare size={14} className="blue" /> 结构比较
                 </button>
@@ -732,6 +770,7 @@ export function App() {
                             {sess ? '新建查询' : '连接并查询'}
                           </button>
                           <button type="button" className="btn btn-sm" onClick={() => setConnModal({ open: true, initial: c })}>编辑</button>
+                          {sess && <button type="button" className="btn btn-sm" onClick={() => openUsersTab(c)}>用户</button>}
                           {sess && <button type="button" className="btn btn-sm" onClick={() => disconnectProfile(c.id)}>断开</button>}
                         </div>
                       </div>
@@ -745,6 +784,18 @@ export function App() {
           {tabs.map(tab => {
             const visible = tab.tabId === activeTabId
             if (!visible) return null
+            if (tab.kind === 'users') {
+              return (
+                <UsersView
+                  key={tab.tabId}
+                  connections={store?.connections || []}
+                  sessions={sessions}
+                  initialProfileId={tab.profileId}
+                  initialSeq={tab.openSeq}
+                  onNotify={notify}
+                />
+              )
+            }
             if (tab.kind === 'compare') {
               return <CompareView key={tab.tabId} connections={store?.connections || []} sessions={sessions} onNotify={notify} />
             }

@@ -9,6 +9,14 @@ import { getDialect } from '../../desktop/db/dialects/index.mjs'
 import { buildSyncScript, compareSchemas } from '../../desktop/db/diff.mjs'
 import { connectDriver } from '../../desktop/db/drivers/index.mjs'
 import { buildMigrationPlan, runMigration } from '../../desktop/db/migrate.mjs'
+import {
+  buildAlterUserSql,
+  buildCreateUserSql,
+  buildDropUserSql,
+  buildGrantRevokeSql,
+  getUserDetail,
+  listUsers,
+} from '../../desktop/db/users.mjs'
 
 const MYSQL_HOST = process.env.MYSQL_HOST || '127.0.0.1'
 const MYSQL_PORT = Number(process.env.MYSQL_PORT || 13306)
@@ -175,5 +183,103 @@ test('MySQL 8.0 end-to-end: metadata, compare, migrate, validate, data-diff, bac
     await src.close()
     await dst.close()
     await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('MySQL 8.0 end-to-end: user lifecycle, lock/unlock, password change, grant & revoke', async () => {
+  const conn = await openMysql('wyl_test')
+  const testUser = 'wyl_e2e_user'
+  const testHost = '%'
+  const cleanup = async () => {
+    for (const sql of buildDropUserSql('mysql', { name: testUser, host: testHost })) {
+      await conn.query(sql.replace(/^DROP USER/, 'DROP USER IF EXISTS')).catch(() => {})
+    }
+  }
+  try {
+    await cleanup()
+
+    // 1. Create user
+    for (const sql of buildCreateUserSql('mysql', { name: testUser, host: testHost, password: 'InitPass!123' })) {
+      await conn.query(sql)
+    }
+    const usersAfterCreate = await listUsers(conn, 'mysql')
+    const created = usersAfterCreate.find(u => u.name === testUser && u.host === testHost)
+    assert.ok(created, 'created user should appear in listUsers')
+    assert.equal(created.locked, false)
+
+    // 2. Grant database and table privileges
+    for (const sql of buildGrantRevokeSql('mysql', {
+      action: 'grant',
+      userName: testUser,
+      userHost: testHost,
+      scope: 'database',
+      target: 'wyl_test',
+      privileges: ['SELECT', 'INSERT'],
+    })) {
+      await conn.query(sql)
+    }
+    const detail1 = await getUserDetail(conn, 'mysql', { name: testUser, host: testHost })
+    const dbGrant = detail1.grants.find(g => g.scope === 'database' && g.target === 'wyl_test')
+    assert.ok(dbGrant, 'database grant should be returned in getUserDetail')
+    assert.ok(dbGrant.privileges.includes('SELECT'))
+    assert.ok(dbGrant.privileges.includes('INSERT'))
+
+    // 3. Revoke INSERT
+    for (const sql of buildGrantRevokeSql('mysql', {
+      action: 'revoke',
+      userName: testUser,
+      userHost: testHost,
+      scope: 'database',
+      target: 'wyl_test',
+      privileges: ['INSERT'],
+    })) {
+      await conn.query(sql)
+    }
+    const detail2 = await getUserDetail(conn, 'mysql', { name: testUser, host: testHost })
+    const dbGrant2 = detail2.grants.find(g => g.scope === 'database' && g.target === 'wyl_test')
+    assert.ok(dbGrant2?.privileges.includes('SELECT'))
+    assert.equal(dbGrant2?.privileges.includes('INSERT'), false)
+
+    // 4. Lock, expire password, unlock
+    for (const sql of buildAlterUserSql('mysql', { name: testUser, host: testHost, locked: true, expirePassword: true })) {
+      await conn.query(sql)
+    }
+    const lockedUser = (await listUsers(conn, 'mysql')).find(u => u.name === testUser && u.host === testHost)
+    assert.equal(lockedUser?.locked, true)
+    assert.equal(lockedUser?.passwordExpired, true)
+
+    for (const sql of buildAlterUserSql('mysql', { name: testUser, host: testHost, newPassword: 'NewPass!456', locked: false })) {
+      await conn.query(sql)
+    }
+    const unlockedUser = (await listUsers(conn, 'mysql')).find(u => u.name === testUser && u.host === testHost)
+    assert.equal(unlockedUser?.locked, false)
+    assert.equal(unlockedUser?.passwordExpired, false)
+
+    // 5. Verify new password can actually log in (opt in to RSA public key retrieval for local caching_sha2_password)!
+    const testConn = await connectDriver({
+      kind: 'mysql',
+      host: MYSQL_HOST,
+      port: MYSQL_PORT,
+      username: testUser,
+      password: 'NewPass!456',
+      database: 'wyl_test',
+      allowPublicKeyRetrieval: true,
+    })
+    try {
+      const r = await testConn.query('SELECT COUNT(*) FROM t_customer')
+      assert.ok(Number(r.rows[0][0]) >= 1)
+    } finally {
+      await testConn.close()
+    }
+
+    // 6. Drop user
+    for (const sql of buildDropUserSql('mysql', { name: testUser, host: testHost })) {
+      await conn.query(sql)
+    }
+    const finalUsers = await listUsers(conn, 'mysql')
+    assert.equal(finalUsers.some(u => u.name === testUser && u.host === testHost), false)
+  } finally {
+    await cleanup()
+    await conn.close()
   }
 })

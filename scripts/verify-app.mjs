@@ -127,6 +127,17 @@ app.whenReady().then(async () => {
   const settingsShot = await win.webContents.capturePage()
   await writeFile(path.join(shotDir, '05-settings-drivers.png'), settingsShot.toPNG())
 
+  // Open Users management tab and inspect root user grants
+  await win.webContents.executeJavaScript(`(() => {
+    const btn = [...document.querySelectorAll('.rail-btn')].find(x => x.textContent?.includes('用户'));
+    if (btn) btn.click();
+  })()`)
+  await wait(1000)
+  const usersShot = await win.webContents.capturePage()
+  await writeFile(path.join(shotDir, '06-users-management.png'), usersShot.toPNG())
+  const userListCount = await win.webContents.executeJavaScript(`document.querySelectorAll('.obj-tree-node').length`)
+  console.log('Users view loaded, tree node count:', userListCount)
+
   // Cleanup temp dir and exit
   rmSync(tempData, { recursive: true, force: true })
   if (errors.length) {
