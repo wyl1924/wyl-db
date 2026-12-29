@@ -93,6 +93,7 @@ export function UsersView({ connections, sessions, initialProfileId, initialSeq,
   const [pwdModalOpen, setPwdModalOpen] = useState(false)
   const [propsModalOpen, setPropsModalOpen] = useState(false)
   const [grantModalOpen, setGrantModalOpen] = useState(false)
+  const [grantModalInitial, setGrantModalInitial] = useState<{ scope: GrantScope; target?: string; targetSchema?: string; targetObject?: string } | null>(null)
   const [dropModalOpen, setDropModalOpen] = useState(false)
   const [dropCascade, setDropCascade] = useState(false)
   const [dropPreview, setDropPreview] = useState<string[]>([])
@@ -510,7 +511,7 @@ export function UsersView({ connections, sessions, initialProfileId, initialSeq,
                   className="btn btn-sm btn-primary"
                   style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
                   disabled={readOnly || busy || !activeSession}
-                  onClick={() => setGrantModalOpen(true)}
+                  onClick={() => { setGrantModalInitial(null); setGrantModalOpen(true) }}
                 >
                   <ShieldPlus size={13} /> 授予权限 / 角色
                 </button>
@@ -525,10 +526,10 @@ export function UsersView({ connections, sessions, initialProfileId, initialSeq,
                       <thead>
                         <tr>
                           <th style={{ width: 64 }}>作用域</th>
-                          <th style={{ width: 96 }}>目标对象</th>
+                          <th style={{ width: 140 }}>目标对象</th>
                           <th>权限 / 角色</th>
-                          <th style={{ width: 60 }}>转授</th>
-                          <th style={{ width: 68 }}>操作</th>
+                          <th style={{ width: 52 }}>转授</th>
+                          <th style={{ width: 112 }}>操作</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -541,7 +542,13 @@ export function UsersView({ connections, sessions, initialProfileId, initialSeq,
                                   {SCOPE_LABEL[g.scope]}
                                 </Tag>
                               </td>
-                              <td className="mono" style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}>{g.target}</td>
+                              <td
+                                className="mono"
+                                style={{ padding: '9px 10px', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                                title={g.target}
+                              >
+                                {g.target}
+                              </td>
                               <td style={{ padding: '9px 10px' }}>
                                 <div className="row" style={{ gap: 4 }}>
                                   {g.privileges.map(priv => (
@@ -566,15 +573,38 @@ export function UsersView({ connections, sessions, initialProfileId, initialSeq,
                               <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}>{g.withGrantOption ? <Tag tone="amber">是</Tag> : <span className="dim">否</span>}</td>
                               <td style={{ padding: '9px 10px', whiteSpace: 'nowrap' }}>
                                 {!isUsageOnly && (
-                                  <button
-                                    type="button"
-                                    className="btn btn-sm"
-                                    style={{ color: 'var(--red)', whiteSpace: 'nowrap' }}
-                                    disabled={readOnly || busy}
-                                    onClick={() => prepareRevoke(g)}
-                                  >
-                                    回收
-                                  </button>
+                                  <div className="row" style={{ gap: 4, flexWrap: 'nowrap' }}>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      style={{ whiteSpace: 'nowrap' }}
+                                      disabled={readOnly || busy}
+                                      onClick={() => {
+                                        if (g.scope === 'table') {
+                                          const dot = g.target.indexOf('.')
+                                          setGrantModalInitial({
+                                            scope: 'table',
+                                            targetSchema: dot > 0 ? g.target.slice(0, dot) : '',
+                                            targetObject: dot > 0 ? g.target.slice(dot + 1) : g.target,
+                                          })
+                                        } else {
+                                          setGrantModalInitial({ scope: g.scope, target: g.target })
+                                        }
+                                        setGrantModalOpen(true)
+                                      }}
+                                    >
+                                      编辑
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn-sm"
+                                      style={{ color: 'var(--red)', whiteSpace: 'nowrap' }}
+                                      disabled={readOnly || busy}
+                                      onClick={() => prepareRevoke(g)}
+                                    >
+                                      回收
+                                    </button>
+                                  </div>
                                 )}
                               </td>
                             </tr>
@@ -737,10 +767,12 @@ export function UsersView({ connections, sessions, initialProfileId, initialSeq,
           session={activeSession}
           user={selectedUser}
           detail={detail}
-          onClose={() => setGrantModalOpen(false)}
-          onGranted={async () => {
+          initial={grantModalInitial}
+          onClose={() => { setGrantModalOpen(false); setGrantModalInitial(null) }}
+          onGranted={async msg => {
             setGrantModalOpen(false)
-            onNotify(`已为 ${userDisplay(selectedUser)} 授予权限`)
+            setGrantModalInitial(null)
+            onNotify(msg || `已更新 ${userDisplay(selectedUser)} 的权限`)
             await loadDetail(selectedUser)
             await refreshUsers(selectedUser.id)
           }}
@@ -1227,24 +1259,27 @@ function GrantModal({
   session,
   user,
   detail,
+  initial,
   onClose,
   onGranted,
 }: {
   session: LiveSessionInfo
   user: DbUserSummary
   detail: DbUserDetail | null
+  initial?: { scope: GrantScope; target?: string; targetSchema?: string; targetObject?: string } | null
   onClose: () => void
-  onGranted: () => void
+  onGranted: (msg?: string) => void
 }) {
   const kind = session.kind
   const scopeOptions = SCOPE_OPTIONS_BY_KIND[kind]
-  const [scope, setScope] = useState<GrantScope>(scopeOptions[0])
+  const defaultScope = initial?.scope && scopeOptions.includes(initial.scope) ? initial.scope : scopeOptions[0]
+  const [scope, setScope] = useState<GrantScope>(defaultScope)
   const [catalogs, setCatalogs] = useState<string[]>([])
   const [schemas, setSchemas] = useState<string[]>([])
   const [tables, setTables] = useState<string[]>([])
-  const [target, setTarget] = useState('')
-  const [targetSchema, setTargetSchema] = useState('')
-  const [targetTable, setTargetTable] = useState('')
+  const [target, setTarget] = useState(initial?.target || '')
+  const [targetSchema, setTargetSchema] = useState(initial?.targetSchema || '')
+  const [targetTable, setTargetTable] = useState(initial?.targetObject || '')
   const [selectedPrivs, setSelectedPrivs] = useState<string[]>([])
   const [withGrantOption, setWithGrantOption] = useState(false)
   const [previewSql, setPreviewSql] = useState<string[]>([])
@@ -1255,26 +1290,27 @@ function GrantModal({
     if (session.levels.hasCatalog) {
       bridge.listCatalogs(session.sessionId).then(list => {
         setCatalogs(list)
-        if (!target && scope === 'database') setTarget(session.activeDatabase || list[0] || '')
-        if (!targetSchema && kind === 'mysql') setTargetSchema(session.activeDatabase || list[0] || '')
+        if (!target && scope === 'database') setTarget(initial?.target || session.activeDatabase || list[0] || '')
+        if (!targetSchema && kind === 'mysql') setTargetSchema(initial?.targetSchema || session.activeDatabase || list[0] || '')
       }).catch(() => {})
     }
     if (session.levels.hasSchema) {
       bridge.listSchemas(session.sessionId, session.activeDatabase).then(list => {
         setSchemas(list)
-        if (!target && scope === 'schema') setTarget(session.activeSchema || list[0] || '')
-        if (!targetSchema && kind !== 'mysql') setTargetSchema(session.activeSchema || list[0] || '')
+        if (!target && scope === 'schema') setTarget(initial?.target || session.activeSchema || list[0] || '')
+        if (!targetSchema && kind !== 'mysql') setTargetSchema(initial?.targetSchema || session.activeSchema || list[0] || '')
       }).catch(() => {})
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session.sessionId])
 
   useEffect(() => {
-    setSelectedPrivs([])
     setPreviewSql([])
-    if (scope === 'database') setTarget(session.activeDatabase || catalogs[0] || '')
-    else if (scope === 'schema') setTarget(session.activeSchema || schemas[0] || '')
-    else if (scope === 'role') setTarget(detail?.availableRoles[0] || '')
+    if (scope === 'database') setTarget(prev => prev && catalogs.includes(prev) ? prev : (initial?.scope === 'database' && initial.target) || session.activeDatabase || catalogs[0] || '')
+    else if (scope === 'schema') setTarget(prev => prev && schemas.includes(prev) ? prev : (initial?.scope === 'schema' && initial.target) || session.activeSchema || schemas[0] || '')
+    else if (scope === 'role') setTarget('')
     else setTarget('')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope])
 
   useEffect(() => {
@@ -1288,9 +1324,10 @@ function GrantModal({
       .then(objs => {
         const names = objs.map(o => o.name)
         setTables(names)
-        if (!names.includes(targetTable)) setTargetTable(names[0] || '')
+        if (!targetTable && names[0]) setTargetTable(names[0])
       })
       .catch(() => setTables([]))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scope, targetSchema, session.sessionId])
 
   const privOptions = useMemo(() => {
@@ -1298,25 +1335,110 @@ function GrantModal({
     return detail?.availablePrivileges?.[scope] || []
   }, [scope, detail])
 
-  function buildInput(): GrantRevokeInput {
-    return {
-      action: 'grant',
+  // Compute the user's existing grants matching the active (scope, target).
+  const existingState = useMemo(() => {
+    const grants = detail?.grants || []
+    const norm = (s: string) => s.trim().toLowerCase()
+    const matched = grants.filter(g => {
+      if (g.scope !== scope) return false
+      if (scope === 'global' || scope === 'role') return true
+      if (scope === 'database' || scope === 'schema') return !!target.trim() && norm(g.target) === norm(target)
+      if (scope === 'table') {
+        const full = targetSchema.trim() ? `${targetSchema.trim()}.${targetTable.trim()}` : targetTable.trim()
+        return !!targetTable.trim() && (norm(g.target) === norm(full) || norm(g.target) === norm(targetTable))
+      }
+      return false
+    })
+    const optMap = new Map(privOptions.map(p => [p.toUpperCase(), p]))
+    const matchedRaw = new Set<string>()
+    let hasGrantOpt = false
+    for (const g of matched) {
+      if (g.withGrantOption) hasGrantOpt = true
+      for (const p of g.privileges) {
+        const up = p.trim().toUpperCase()
+        if (up === 'USAGE') continue
+        matchedRaw.add(scope === 'role' ? p.trim() : up)
+      }
+    }
+    const preselected: string[] = []
+    const hiddenExisting: string[] = []
+    if (scope === 'role') {
+      for (const r of matchedRaw) {
+        const found = privOptions.find(opt => opt.toLowerCase() === r.toLowerCase())
+        if (found) preselected.push(found)
+        else hiddenExisting.push(r)
+      }
+    } else {
+      for (const p of matchedRaw) {
+        const found = optMap.get(p)
+        if (found) preselected.push(found)
+        else hiddenExisting.push(p)
+      }
+    }
+    const hasGlobalInheritance =
+      scope !== 'global' &&
+      scope !== 'role' &&
+      preselected.length === 0 &&
+      hiddenExisting.length === 0 &&
+      grants.some(g => g.scope === 'global' && g.privileges.some(p => p.toUpperCase() !== 'USAGE'))
+    return { preselected, hiddenExisting, hasGrantOpt, hasGlobalInheritance }
+  }, [detail, scope, target, targetSchema, targetTable, privOptions])
+
+  // Auto-sync checkboxes whenever the active (scope, target) changes
+  useEffect(() => {
+    setSelectedPrivs(existingState.preselected)
+    setWithGrantOption(existingState.hasGrantOpt)
+    setPreviewSql([])
+  }, [scope, target, targetSchema, targetTable, existingState.preselected, existingState.hasGrantOpt])
+
+  const diff = useMemo(() => {
+    const existingSet = new Set(existingState.preselected)
+    const selectedSet = new Set(selectedPrivs)
+    const toGrant = selectedPrivs.filter(p => !existingSet.has(p))
+    const toRevoke = existingState.preselected.filter(p => !selectedSet.has(p))
+    const grantOptTurnedOn =
+      scope !== 'role' && !existingState.hasGrantOpt && withGrantOption && selectedPrivs.length > 0 && toGrant.length === 0
+    return { toGrant, toRevoke, grantOptTurnedOn }
+  }, [existingState, selectedPrivs, withGrantOption, scope])
+
+  function buildInputs(): GrantRevokeInput[] {
+    const base = {
       userName: user.name,
       userHost: user.host,
       scope,
-      target: scope === 'table' || scope === 'global' ? undefined : scope === 'role' ? undefined : target.trim(),
+      target: scope === 'table' || scope === 'global' || scope === 'role' ? undefined : target.trim(),
       targetSchema: scope === 'table' ? targetSchema.trim() : undefined,
       targetObject: scope === 'table' ? targetTable.trim() : undefined,
-      privileges: scope === 'role' && !selectedPrivs.length && target.trim() ? [target.trim()] : selectedPrivs,
-      withGrantOption,
     }
+    // Free-text custom role grant
+    if (scope === 'role' && target.trim() && !existingState.preselected.some(r => r.toLowerCase() === target.trim().toLowerCase())) {
+      const inputs: GrantRevokeInput[] = []
+      if (diff.toRevoke.length) inputs.push({ ...base, action: 'revoke', privileges: diff.toRevoke })
+      const grantList = [...new Set([...diff.toGrant, target.trim()])]
+      inputs.push({ ...base, action: 'grant', privileges: grantList, withGrantOption })
+      return inputs
+    }
+    const inputs: GrantRevokeInput[] = []
+    if (diff.toGrant.length) inputs.push({ ...base, action: 'grant', privileges: diff.toGrant, withGrantOption })
+    else if (diff.grantOptTurnedOn) inputs.push({ ...base, action: 'grant', privileges: selectedPrivs, withGrantOption: true })
+    if (diff.toRevoke.length) inputs.push({ ...base, action: 'revoke', privileges: diff.toRevoke })
+    return inputs
   }
 
   async function handlePreview() {
     setErr('')
+    const inputs = buildInputs()
+    if (!inputs.length) {
+      setPreviewSql(['-- 当前权限与数据库已有授权一致，无变更'])
+      return
+    }
     try {
-      const res = await bridge.previewGrantRevoke(kind, buildInput())
-      setPreviewSql(res.statements)
+      const all: string[] = []
+      for (const inp of inputs) {
+        const res = await bridge.previewGrantRevoke(kind, inp)
+        all.push(...res.statements)
+      }
+      setPreviewSql(all)
     } catch (e: any) {
       setErr(e?.message || String(e))
     }
@@ -1324,10 +1446,18 @@ function GrantModal({
 
   async function handleSubmit() {
     setErr('')
+    const inputs = buildInputs()
+    if (!inputs.length) {
+      onGranted('权限未发生变化')
+      return
+    }
     setSubmitting(true)
     try {
-      await bridge.grantRevoke(session.sessionId, buildInput())
-      onGranted()
+      for (const inp of inputs) await bridge.grantRevoke(session.sessionId, inp)
+      const parts: string[] = []
+      if (diff.toGrant.length || diff.grantOptTurnedOn) parts.push(`授予 ${diff.toGrant.length || selectedPrivs.length} 项`)
+      if (diff.toRevoke.length) parts.push(`回收 ${diff.toRevoke.length} 项`)
+      onGranted(`已更新 ${userDisplay(user)} 的权限（${parts.join('，') || '已完成'}）`)
     } catch (e: any) {
       setErr(e?.message || String(e))
     } finally {
@@ -1335,17 +1465,20 @@ function GrantModal({
     }
   }
 
+  const hasExisting = existingState.preselected.length > 0 || existingState.hiddenExisting.length > 0
+  const hasChanges = diff.toGrant.length > 0 || diff.toRevoke.length > 0 || diff.grantOptTurnedOn || (scope === 'role' && !!target.trim())
+
   return (
     <Modal
       wide
-      title={`授予权限 / 角色 · ${userDisplay(user)}`}
+      title={`授予 / 编辑权限与角色 · ${userDisplay(user)}`}
       onClose={onClose}
       footer={
         <>
           <button type="button" className="btn" onClick={handlePreview}><Eye size={13} /> 预览 SQL</button>
           <button type="button" className="btn" onClick={onClose}>取消</button>
-          <button type="button" className="btn btn-primary" disabled={submitting} onClick={handleSubmit}>
-            {submitting ? '执行中…' : '确认授予'}
+          <button type="button" className="btn btn-primary" disabled={submitting || !hasChanges} onClick={handleSubmit}>
+            {submitting ? '执行中…' : hasExisting ? '保存变更' : '确认授予'}
           </button>
         </>
       }
@@ -1403,6 +1536,17 @@ function GrantModal({
           </div>
         )}
 
+        {existingState.hasGlobalInheritance && (
+          <Notice tone="blue">
+            当前目标暂无显式授权，但该用户在 <strong>全局 *.*</strong> 已拥有权限（切到「全局」可查看/编辑已勾选的全局权限）。
+          </Notice>
+        )}
+        {existingState.hiddenExisting.length > 0 && (
+          <Notice tone="amber">
+            检测到未列出的扩展/动态权限（保存时不会自动回收）：<code className="mono">{existingState.hiddenExisting.join(', ')}</code>
+          </Notice>
+        )}
+
         <div className="stack" style={{ gap: 8 }}>
           <div className="between">
             <span className="field-label">
@@ -1410,6 +1554,9 @@ function GrantModal({
               {privOptions.length > 0 && (
                 <span className="dim mono" style={{ marginLeft: 8, fontWeight: 400 }}>
                   已选 {selectedPrivs.length}/{privOptions.length}
+                  {existingState.preselected.length > 0 && ` · 已有 ${existingState.preselected.length}`}
+                  {diff.toGrant.length > 0 && <span className="green"> · +{diff.toGrant.length} 待授</span>}
+                  {diff.toRevoke.length > 0 && <span className="red"> · -{diff.toRevoke.length} 待收</span>}
                 </span>
               )}
             </span>
@@ -1429,16 +1576,20 @@ function GrantModal({
           </div>
           {privOptions.length > 0 ? (
             <div className="grid-3" style={{ maxHeight: 280, overflowY: 'auto', padding: 2 }}>
-              {privOptions.map(p => (
-                <label key={p} className="checkbox-label mono" style={{ fontSize: 12 }}>
-                  <input
-                    type="checkbox"
-                    checked={selectedPrivs.includes(p)}
-                    onChange={e => setSelectedPrivs(prev => (e.target.checked ? [...prev, p] : prev.filter(x => x !== p)))}
-                  />
-                  {p}
-                </label>
-              ))}
+              {privOptions.map(p => {
+                const checked = selectedPrivs.includes(p)
+                const isExisting = existingState.preselected.includes(p)
+                return (
+                  <label key={p} className="checkbox-label mono" style={{ fontSize: 12 }}>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={e => setSelectedPrivs(prev => (e.target.checked ? [...prev, p] : prev.filter(x => x !== p)))}
+                    />
+                    <span className={checked && !isExisting ? 'green' : !checked && isExisting ? 'red' : undefined}>{p}</span>
+                  </label>
+                )
+              })}
             </div>
           ) : (
             <div className="dim" style={{ fontSize: 12 }}>暂无预设角色，请在上方“自定义角色名”中输入。</div>
@@ -1452,7 +1603,7 @@ function GrantModal({
           </label>
         )}
 
-        {previewSql.length > 0 && <pre className="inspector-ddl">{previewSql.map(s => `${s};`).join('\n')}</pre>}
+        {previewSql.length > 0 && <pre className="inspector-ddl">{previewSql.map(s => (s.startsWith('--') || s.endsWith(';') ? s : `${s};`)).join('\n')}</pre>}
       </div>
     </Modal>
   )
