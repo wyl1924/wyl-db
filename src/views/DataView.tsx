@@ -3,7 +3,7 @@ import { Check, ChevronLeft, ChevronRight, Download, Plus, RefreshCw, RotateCcw,
 import { dbKindShort } from '../core/sqlTools.ts'
 import type { ResultColumn, TableMeta } from '../core/types.ts'
 import { bridge, type LiveSessionInfo, type StoredConnection } from '../platform/bridge.ts'
-import { DataGrid, type CellValue } from '../components/DataGrid.tsx'
+import { DataGrid, type CellValue, type SelectedCell } from '../components/DataGrid.tsx'
 import { Notice, Tag } from '../components/UiPrimitives.tsx'
 
 interface DataViewProps {
@@ -30,6 +30,7 @@ export function DataView({ profile, session, schema, table, pageSize, onNotify }
   const [dirtyCells, setDirtyCells] = useState<Record<string, CellValue>>({})
   const [deletedRows, setDeletedRows] = useState<Set<number>>(new Set())
   const [newRowCount, setNewRowCount] = useState(0)
+  const [selectedCell, setSelectedCell] = useState<SelectedCell | null>(null)
   const [previewSql, setPreviewSql] = useState<string[] | null>(null)
   const [cellPreview, setCellPreview] = useState<{ col: string; value: CellValue } | null>(null)
 
@@ -66,6 +67,7 @@ export function DataView({ profile, session, schema, table, pageSize, onNotify }
       setDirtyCells({})
       setDeletedRows(new Set())
       setNewRowCount(0)
+      setSelectedCell(null)
     } catch (e: any) {
       setErr(e?.message || String(e))
     } finally {
@@ -82,14 +84,46 @@ export function DataView({ profile, session, schema, table, pageSize, onNotify }
     setDirtyCells(prev => ({ ...prev, [`${rowIdx}:${colIdx}`]: value }))
   }
 
+  const baseLen = rows.length - newRowCount
+  const selectedRow = selectedCell && selectedCell.r < rows.length ? selectedCell.r : null
+  const isSelectedNewRow = selectedRow !== null && selectedRow >= baseLen
+  const isSelectedDeleted = selectedRow !== null && deletedRows.has(selectedRow)
+
   function addNewRow() {
     if (!canEdit) return
+    const nextIdx = rows.length
     setRows(prev => [...prev, columns.map(() => null)])
     setNewRowCount(c => c + 1)
+    setSelectedCell({ r: nextIdx, c: 0 })
+  }
+
+  function toggleDeleteSelectedRow() {
+    if (!canEdit || selectedRow === null) return
+    if (selectedRow >= baseLen) {
+      const delIdx = selectedRow
+      setRows(prev => prev.filter((_, i) => i !== delIdx))
+      setNewRowCount(c => Math.max(0, c - 1))
+      setDirtyCells(prev => {
+        const next: Record<string, CellValue> = {}
+        for (const [key, val] of Object.entries(prev)) {
+          const [rs, cs] = key.split(':').map(Number)
+          if (rs === delIdx) continue
+          next[rs > delIdx ? `${rs - 1}:${cs}` : key] = val
+        }
+        return next
+      })
+      setSelectedCell(null)
+      return
+    }
+    setDeletedRows(prev => {
+      const next = new Set(prev)
+      if (next.has(selectedRow)) next.delete(selectedRow)
+      else next.add(selectedRow)
+      return next
+    })
   }
 
   function buildPayload() {
-    const baseLen = rows.length - newRowCount
     const pkIndices = pkCols.map(p => columns.findIndex(c => c.name.toLowerCase() === p.toLowerCase()))
     const pkOf = (r: CellValue[]) => Object.fromEntries(pkCols.map((p, i) => [p, r[pkIndices[i]]]))
 
@@ -124,7 +158,8 @@ export function DataView({ profile, session, schema, table, pageSize, onNotify }
     return { sessionId: session!.sessionId, schema, table, pkColumns: pkCols, inserts, updates, deletes }
   }
 
-  const pendingCount = Object.keys(dirtyCells).length + deletedRows.size + newRowCount
+  const activeDirtyCount = Object.keys(dirtyCells).filter(key => !deletedRows.has(Number(key.split(':')[0]))).length
+  const pendingCount = activeDirtyCount + deletedRows.size + newRowCount
 
   async function openPreview() {
     if (!session) return
@@ -207,20 +242,20 @@ export function DataView({ profile, session, schema, table, pageSize, onNotify }
           <button type="button" className="btn btn-sm" disabled={!canEdit} onClick={addNewRow}><Plus size={12} /> 新增</button>
           <button
             type="button"
-            className="btn btn-sm btn-danger"
-            disabled={!canEdit || !rows.length}
-            onClick={() => {
-              const idx = rows.length - 1
-              setDeletedRows(prev => {
-                const next = new Set(prev)
-                if (next.has(idx)) next.delete(idx)
-                else next.add(idx)
-                return next
-              })
-            }}
-            title="标记末行删除（或点击后预览 SQL）"
+            className={`btn btn-sm ${isSelectedDeleted ? '' : 'btn-danger'}`}
+            disabled={!canEdit || selectedRow === null}
+            onClick={toggleDeleteSelectedRow}
+            title={
+              selectedRow === null
+                ? '请先选中要删除的行'
+                : isSelectedNewRow
+                  ? `移除第 ${selectedRow + 1} 行（尚未提交的新增行）`
+                  : isSelectedDeleted
+                    ? `取消第 ${selectedRow + 1} 行的删除标记`
+                    : `标记第 ${selectedRow + 1} 行删除（点击「预览并提交」后生效）`
+            }
           >
-            <Trash2 size={12} /> 标记删末行
+            <Trash2 size={12} /> {isSelectedNewRow ? '删除新行' : isSelectedDeleted ? '取消删除' : '标记删除'}
           </button>
           {pendingCount > 0 && (
             <>
@@ -254,6 +289,8 @@ export function DataView({ profile, session, schema, table, pageSize, onNotify }
         dirtyCells={dirtyCells}
         deletedRows={deletedRows}
         newRowCount={newRowCount}
+        selectedCell={selectedCell}
+        onSelectCell={setSelectedCell}
         onCellEdit={stageEdit}
         onInspectCell={(col, value) => setCellPreview({ col, value })}
         onNotify={onNotify}

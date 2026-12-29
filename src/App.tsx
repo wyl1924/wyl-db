@@ -570,7 +570,27 @@ export function App() {
                                       }
                                       onContextMenu={e =>
                                         showMenu(e, [
-                                          { label: '新建查询', onClick: () => openQueryTab(c) },
+                                          {
+                                            label: '新建查询',
+                                            onClick: async () => {
+                                              if (sess.kind === 'mysql' && sess.activeDatabase !== ns) {
+                                                try {
+                                                  const updated = await bridge.useContext(sess.sessionId, { database: ns })
+                                                  setSessions(prev => ({ ...prev, [c.id]: updated }))
+                                                } catch (err: any) {
+                                                  notify(`切换数据库失败：${err?.message || String(err)}`)
+                                                }
+                                              } else if (sess.kind === 'dm' && sess.activeSchema !== ns) {
+                                                try {
+                                                  const updated = await bridge.useContext(sess.sessionId, { schema: ns })
+                                                  setSessions(prev => ({ ...prev, [c.id]: updated }))
+                                                } catch (err: any) {
+                                                  notify(`切换模式失败：${err?.message || String(err)}`)
+                                                }
+                                              }
+                                              openQueryTab(c)
+                                            },
+                                          },
                                           { label: '新建表', onClick: () => openDesignTab(c, hasSubSchema ? 'public' : ns) },
                                           { label: '', sep: true },
                                           {

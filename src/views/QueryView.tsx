@@ -75,6 +75,28 @@ export function QueryView({
 
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const highlightRef = useRef<HTMLPreElement>(null)
+  const autoSelectedRef = useRef<string | null>(null)
+  const pendingContextRef = useRef<Promise<LiveSessionInfo | null> | null>(null)
+
+  async function applyContext(ctx: { database?: string; schema?: string }, failPrefix: string): Promise<LiveSessionInfo | null> {
+    if (!session) return null
+    const task = bridge
+      .useContext(session.sessionId, ctx)
+      .then(updated => {
+        onSessionUpdate(updated)
+        return updated
+      })
+      .catch((err: any) => {
+        onNotify(`${failPrefix}：${err?.message || String(err)}`)
+        return null
+      })
+    pendingContextRef.current = task
+    try {
+      return await task
+    } finally {
+      if (pendingContextRef.current === task) pendingContextRef.current = null
+    }
+  }
 
   useEffect(() => {
     setSql(initialSql)
@@ -86,11 +108,21 @@ export function QueryView({
     ;(async () => {
       if (session.levels.hasCatalog) {
         const cats = await bridge.listCatalogs(session.sessionId).catch(() => [])
-        if (!cancelled) setCatalogs(cats)
+        if (cancelled) return
+        setCatalogs(cats)
+        if (session.kind === 'mysql' && !session.activeDatabase && cats.length > 0 && autoSelectedRef.current !== session.sessionId) {
+          autoSelectedRef.current = session.sessionId
+          const updated = await applyContext({ database: cats[0] }, `自动切换数据库 ${cats[0]} 失败`)
+          if (updated) return
+        }
       }
       if (session.levels.hasSchema) {
         const schs = await bridge.listSchemas(session.sessionId, session.activeDatabase).catch(() => [])
         if (!cancelled) setSchemas(schs)
+      }
+      if (session.kind === 'mysql' && !session.activeDatabase) {
+        if (!cancelled) setAcData({ tables: [], views: [], columnsByTable: {} })
+        return
       }
       const ac = await bridge
         .autocompleteSchema(session.sessionId, { catalog: session.activeDatabase, schema: session.activeSchema })
@@ -148,6 +180,7 @@ export function QueryView({
     setRunning(true)
     setExplainRes(null)
     try {
+      if (pendingContextRef.current) await pendingContextRef.current
       const res = await bridge.runScript({
         sessionId: session.sessionId,
         script,
@@ -189,6 +222,7 @@ export function QueryView({
     const target = (el && el.selectionStart !== el.selectionEnd ? el.value.slice(el.selectionStart, el.selectionEnd) : sql).trim()
     if (!target) return
     try {
+      if (pendingContextRef.current) await pendingContextRef.current
       const r = await bridge.explain(session.sessionId, target)
       setExplainRes(r)
       setActiveResIdx('explain')
@@ -269,32 +303,38 @@ export function QueryView({
           {!session && (
             <button type="button" className="btn btn-sm btn-primary" onClick={onReconnect}>重连</button>
           )}
-          {session && session.levels.hasCatalog && catalogs.length > 0 && (
-            <select
-              className="select-control"
-              style={{ height: 26, padding: '0 6px', fontSize: 12, width: 'auto', minWidth: 110 }}
-              value={session.activeDatabase}
-              onChange={async e => {
-                const updated = await bridge.useContext(session.sessionId, { database: e.target.value })
-                onSessionUpdate(updated)
-              }}
-            >
-              {catalogs.map(c => <option key={c} value={c}>{c}</option>)}
-            </select>
-          )}
-          {session && session.levels.hasSchema && schemas.length > 0 && (
-            <select
-              className="select-control"
-              style={{ height: 26, padding: '0 6px', fontSize: 12, width: 'auto', minWidth: 110 }}
-              value={session.activeSchema}
-              onChange={async e => {
-                const updated = await bridge.useContext(session.sessionId, { schema: e.target.value })
-                onSessionUpdate(updated)
-              }}
-            >
-              {schemas.map(s => <option key={s} value={s}>{s}</option>)}
-            </select>
-          )}
+          {session && session.levels.hasCatalog && catalogs.length > 0 && (() => {
+            const hasActiveCatalog = catalogs.includes(session.activeDatabase)
+            return (
+              <select
+                className="select-control"
+                style={{ height: 26, padding: '0 6px', fontSize: 12, width: 'auto', minWidth: 110 }}
+                value={hasActiveCatalog ? session.activeDatabase : ''}
+                onChange={e => {
+                  if (e.target.value) void applyContext({ database: e.target.value }, '切换数据库失败')
+                }}
+              >
+                {!hasActiveCatalog && <option value="" disabled>未选择数据库</option>}
+                {catalogs.map(c => <option key={c} value={c}>{c}</option>)}
+              </select>
+            )
+          })()}
+          {session && session.levels.hasSchema && schemas.length > 0 && (() => {
+            const hasActiveSchema = schemas.includes(session.activeSchema)
+            return (
+              <select
+                className="select-control"
+                style={{ height: 26, padding: '0 6px', fontSize: 12, width: 'auto', minWidth: 110 }}
+                value={hasActiveSchema ? session.activeSchema : ''}
+                onChange={e => {
+                  if (e.target.value) void applyContext({ schema: e.target.value }, '切换模式失败')
+                }}
+              >
+                {!hasActiveSchema && <option value="" disabled>未选择模式</option>}
+                {schemas.map(s => <option key={s} value={s}>{s}</option>)}
+              </select>
+            )
+          })()}
         </div>
 
         <div className="term-actions" style={{ gap: 6 }}>

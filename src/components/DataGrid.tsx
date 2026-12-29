@@ -5,6 +5,11 @@ import { formatResultCopy } from '../core/sqlTools.ts'
 
 export type CellValue = string | number | boolean | null
 
+export interface SelectedCell {
+  r: number
+  c: number | null
+}
+
 const ROW_HEIGHT = 28
 const OVERSCAN = 12
 
@@ -18,6 +23,8 @@ interface DataGridProps {
   dirtyCells?: Record<string, CellValue>
   deletedRows?: Set<number>
   newRowCount?: number
+  selectedCell?: SelectedCell | null
+  onSelectCell?: (cell: SelectedCell | null) => void
   onCellEdit?: (rowIdx: number, colIdx: number, value: CellValue) => void
   onInspectCell?: (colName: string, value: CellValue) => void
   onNotify?: (msg: string) => void
@@ -36,6 +43,8 @@ export function DataGrid({
   dirtyCells,
   deletedRows,
   newRowCount = 0,
+  selectedCell,
+  onSelectCell,
   onCellEdit,
   onInspectCell,
   onNotify,
@@ -43,10 +52,18 @@ export function DataGrid({
   const scrollRef = useRef<HTMLDivElement>(null)
   const [scrollTop, setScrollTop] = useState(0)
   const [viewportH, setViewportH] = useState(420)
-  const [selected, setSelected] = useState<{ r: number; c: number } | null>(null)
+  const [innerSelected, setInnerSelected] = useState<SelectedCell | null>(null)
   const [editing, setEditing] = useState<{ r: number; c: number } | null>(null)
   const [draft, setDraft] = useState('')
   const [sortCol, setSortCol] = useState<{ idx: number; dir: 'asc' | 'desc' } | null>(null)
+
+  const rawSelected = selectedCell !== undefined ? selectedCell : innerSelected
+  const selected = rawSelected && rawSelected.r < rows.length ? rawSelected : null
+
+  function selectCell(next: SelectedCell | null) {
+    if (selectedCell === undefined) setInnerSelected(next)
+    onSelectCell?.(next)
+  }
 
   const displayRows = useMemo(() => {
     const indexed = rows.map((row, origIdx) => ({ row, origIdx }))
@@ -144,20 +161,30 @@ export function DataGrid({
               const visualNum = startIdx + localOffset + 1
               const isNew = newRowCount > 0 && origIdx >= rows.length - newRowCount
               const isDel = !!deletedRows?.has(origIdx)
+              const isRowSel = selected?.r === origIdx
+              const rowCls = [isDel ? 'row-deleted' : isNew ? 'row-new' : '', isRowSel ? 'row-selected' : '']
+                .filter(Boolean)
+                .join(' ')
               return (
-                <tr key={origIdx} className={isDel ? 'row-deleted' : isNew ? 'row-new' : ''}>
-                  <td className="rownum">{visualNum}</td>
+                <tr key={origIdx} className={rowCls}>
+                  <td
+                    className="rownum"
+                    onClick={() => selectCell({ r: origIdx, c: null })}
+                    title={`点击选中第 ${visualNum} 行`}
+                  >
+                    {visualNum}
+                  </td>
                   {columns.map((col, colIdx) => {
                     const key = `${origIdx}:${colIdx}`
                     const isDirty = !!dirtyCells && key in dirtyCells
                     const val = isDirty ? dirtyCells[key] : row[colIdx] ?? null
-                    const isSel = selected?.r === origIdx && selected?.c === colIdx
+                    const isSel = isRowSel && selected?.c === colIdx
                     const isEd = editing?.r === origIdx && editing?.c === colIdx
                     return (
                       <td
                         key={colIdx}
                         className={`${val === null ? 'cell-null' : ''} ${isDirty ? 'cell-dirty' : ''} ${isSel ? 'cell-selected' : ''}`}
-                        onClick={() => setSelected({ r: origIdx, c: colIdx })}
+                        onClick={() => selectCell({ r: origIdx, c: colIdx })}
                         onDoubleClick={() => startEdit(origIdx, colIdx, val)}
                         title={val === null ? 'NULL' : String(val)}
                       >
@@ -200,19 +227,24 @@ export function DataGrid({
         <div className="row" style={{ gap: 6 }}>
           <span className="dim" style={{ fontSize: 11.5 }}>
             {rows.length.toLocaleString()} 行 × {columns.length} 列
-            {selected && ` · 已选 (${selected.r + 1}, ${columns[selected.c]?.name})`}
+            {selected && (
+              selected.c !== null && columns[selected.c]
+                ? ` · 已选 (${selected.r + 1}, ${columns[selected.c].name})`
+                : ` · 已选第 ${selected.r + 1} 行`
+            )}
             {editable && ' · 双击编辑，⌘/Ctrl+N 设为 NULL'}
           </span>
         </div>
         <div className="row" style={{ gap: 4 }}>
-          {selected && onInspectCell && (
+          {selected && selected.c !== null && onInspectCell && (
             <button
               type="button"
               className="btn btn-sm"
               onClick={() => {
-                const key = `${selected.r}:${selected.c}`
-                const val = dirtyCells && key in dirtyCells ? dirtyCells[key] : rows[selected.r]?.[selected.c] ?? null
-                onInspectCell(columns[selected.c]?.name || '', val)
+                const colIdx = selected.c!
+                const key = `${selected.r}:${colIdx}`
+                const val = dirtyCells && key in dirtyCells ? dirtyCells[key] : rows[selected.r]?.[colIdx] ?? null
+                onInspectCell(columns[colIdx]?.name || '', val)
               }}
             >
               <Maximize2 size={12} /> 查看单元格

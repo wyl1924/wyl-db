@@ -88,7 +88,10 @@ export function createSessionManager(emit) {
         inTransaction: false,
         busy: false,
         activeDatabase: dbName || info.currentSchema || '',
-        activeSchema: info.currentSchema || (profile.kind === 'kingbase' ? 'public' : profile.username.toUpperCase()),
+        activeSchema:
+          profile.kind === 'mysql'
+            ? dbName || info.currentSchema || ''
+            : info.currentSchema || (profile.kind === 'kingbase' ? 'public' : profile.username.toUpperCase()),
       }
       conn.onError(msg => {
         emit({ type: 'session-error', sessionId: id, message: msg })

@@ -278,6 +278,7 @@
   min-width: 48px;
   font-size: 11px;
   user-select: none;
+  cursor: pointer;
 }
 .vgrid-table th.rownum {
   left: 0;
@@ -286,11 +287,52 @@
   min-width: 48px;
 }
 .vgrid-table tr:hover td { background: rgba(255, 255, 255, 0.025); }
-.vgrid-table tr.row-new td { background: rgba(89, 223, 184, 0.1); }
-.vgrid-table tr.row-deleted td { background: rgba(255, 133, 137, 0.12); text-decoration: line-through; opacity: 0.75; }
+.vgrid-table tr.row-selected td { background: color-mix(in srgb, var(--blue) 14%, transparent); }
+.vgrid-table tr.row-selected td.rownum {
+  background: color-mix(in srgb, var(--blue) 24%, var(--surface));
+  color: var(--blue);
+  font-weight: 600;
+  box-shadow: inset 2px 0 0 var(--blue);
+}
+.vgrid-table tr.row-new td { background: color-mix(in srgb, var(--green) 11%, transparent); }
+.vgrid-table tr.row-new td.rownum {
+  background: color-mix(in srgb, var(--green) 18%, var(--surface));
+  color: var(--green);
+  font-weight: 600;
+}
+.vgrid-table tr.row-new.row-selected td { background: color-mix(in srgb, var(--blue) 15%, color-mix(in srgb, var(--green) 10%, transparent)); }
+.vgrid-table tr.row-new.row-selected td.rownum {
+  background: color-mix(in srgb, var(--blue) 26%, var(--surface));
+  color: var(--blue);
+  box-shadow: inset 2px 0 0 var(--blue);
+}
+.vgrid-table tr.row-deleted td {
+  background: color-mix(in srgb, var(--red) 16%, transparent);
+  color: var(--red);
+  text-decoration: line-through;
+  opacity: 0.88;
+}
+.vgrid-table tr.row-deleted td.rownum {
+  background: color-mix(in srgb, var(--red) 22%, var(--surface));
+  color: var(--red);
+  text-decoration: none;
+  font-weight: 600;
+}
+.vgrid-table tr.row-deleted.row-selected td { background: color-mix(in srgb, var(--red) 24%, transparent); }
+.vgrid-table tr.row-deleted.row-selected td.rownum {
+  background: color-mix(in srgb, var(--red) 32%, var(--surface));
+  box-shadow: inset 2px 0 0 var(--red);
+}
 .vgrid-table td.cell-dirty { background: rgba(245, 192, 109, 0.18) !important; box-shadow: inset 0 0 0 1px var(--amber); }
 .vgrid-table td.cell-null { color: var(--muted); font-style: italic; }
-.vgrid-table td.cell-selected { box-shadow: inset 0 0 0 1px var(--blue); }
+.vgrid-table tr.row-selected td.cell-selected {
+  background: color-mix(in srgb, var(--blue) 22%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--blue);
+}
+.vgrid-table tr.row-deleted td.cell-selected {
+  background: color-mix(in srgb, var(--red) 28%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--red);
+}
 .vgrid-edit-input {
   width: 100%;
   height: 26px;
