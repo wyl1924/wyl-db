@@ -1,5 +1,17 @@
 # 做一个不折腾驱动的国产信创数据库客户端：WYL DB 1.0.0 上手与架构拆解
 
+[简体中文](README.md) | [English](README.en.md)
+
+## 下载 WYL DB 1.0.0
+
+| 平台 | 下载 |
+| --- | --- |
+| macOS Apple Silicon（ARM64） | [DMG](https://github.com/wyl1924/wyl-db/releases/download/v1.0.0/WYL-DB-1.0.0-mac-arm64.dmg) · [ZIP](https://github.com/wyl1924/wyl-db/releases/download/v1.0.0/WYL-DB-1.0.0-mac-arm64.zip) |
+| macOS Intel（x64） | [DMG](https://github.com/wyl1924/wyl-db/releases/download/v1.0.0/WYL-DB-1.0.0-mac-x64.dmg) · [ZIP](https://github.com/wyl1924/wyl-db/releases/download/v1.0.0/WYL-DB-1.0.0-mac-x64.zip) |
+| Windows（x64） | [安装程序 EXE](https://github.com/wyl1924/wyl-db/releases/download/v1.0.0/WYL-DB-1.0.0-windows-x64-setup.exe) |
+
+[全部发布版本](https://github.com/wyl1924/wyl-db/releases) · [SHA256 校验值](https://github.com/wyl1924/wyl-db/releases/download/v1.0.0/SHA256SUMS)
+
 在日常开发与信创改造项目中，很多人都会遇到一个很真实的痛点：**业务库还在 MySQL，目标库却要同时对接达梦 DM8、人大金仓 KingbaseES，甚至虚谷 XuguDB。**
 
 手头的通用客户端往往不是体量臃肿、就是对国产库的 SQL 方言拆分和数据类型映射支持粗糙；好不容易装好软件，又得四处找对应版本的 JDBC JAR、手动配驱动类、担心明文存密码；遇到结构对比、跨库迁移、数据校验或用户授权，还得再拼凑好几个脚本工具。
@@ -186,4 +198,4 @@ npm run probe
 ```
 
 > [!TIP]
-> 打包产物位于仓库的 `release/` 目录（`SHA256SUMS` 已附校验值），使用内置 JDBC 驱动时只需本机安装 Java 8 及以上运行环境即可。
+> 安装包和 `SHA256SUMS` 位于 [GitHub Releases](https://github.com/wyl1924/wyl-db/releases/tag/v1.0.0)。使用内置 JDBC 驱动时需本机安装 Java 8 及以上运行环境。
